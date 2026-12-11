@@ -1,0 +1,14 @@
+[project]
+name = "santa-bot"
+version = "0.1.0"
+description = "Santa-bot: un agente costruito un pezzo al giorno, dal 13 al 24 dicembre (Avvento AI)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=2.20.0",
+    "python-dotenv>=1.2.4",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.22,<0.12.0"]
+build-backend = "uv_build"
