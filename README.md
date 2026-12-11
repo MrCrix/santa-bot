@@ -16,7 +16,8 @@ git clone https://github.com/MrCrix/santa-bot.git
 cd santa-bot
 uv sync                      # installa le dipendenze, nelle versioni fissate in uv.lock
 cp .env.example .env         # poi scrivete la vostra chiave in .env
-uv run giorno-13/agente.py L001
+uv run giorno-13/agente.py L001   # il ciclo scritto a mano
+uv run giorno-14/agente.py L001   # lo stesso agente, con LangChain
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -26,6 +27,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 | Giorno | Cartella | Che cosa aggiunge |
 |---|---|---|
 | 13 | [`giorno-13`](giorno-13/agente.py) | Il ciclo scritto a mano: modello, strumenti, risultati, e di nuovo modello |
+| 14 | [`giorno-14`](giorno-14/agente.py) | Lo stesso agente con LangChain: il ciclo lo fa `create_agent` |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -69,11 +71,33 @@ Token: 7000 in ingresso, 559 in uscita.
 È un'esecuzione vera, dell'11 dicembre 2026. Il modello non è deterministico: i passi
 possono cambiare da una volta all'altra.
 
+## Giorno 13 e giorno 14 a confronto
+
+Stessa letterina, stessi strumenti, stesso modello, stesse istruzioni e stesso tetto di
+dieci passi. Cambia chi scrive il ciclo.
+
+| | Giorno 13, a mano | Giorno 14, LangChain |
+|---|---|---|
+| Descrizione degli strumenti | Scritta a mano, 36 righe | Ricavata da nome, parametri e docstring delle funzioni |
+| Ciclo, lista dei messaggi, esecuzione degli strumenti | Scritti a mano | `create_agent` |
+| Tetto ai passi | `for passo in range(1, MAX_PASSI + 1)` | `ModelCallLimitMiddleware(run_limit=MAX_PASSI)` |
+| Errori degli strumenti | `try`/`except` nel nostro codice | `ToolErrorMiddleware` |
+| Righe del file | 141 | 101 |
+| Pacchetti installati | 17 | 45 (28 in più) |
+| Passi su L001 | 5 | 5 |
+| Token su L001 | 7.000 in ingresso, 559 in uscita | 6.810 in ingresso, 497 in uscita |
+| Costo su L001 | circa 4 centesimi di dollaro | circa 4 centesimi di dollaro |
+
+L'esecuzione del giorno 14 è del 12 dicembre 2026 e ha fatto gli stessi passi di quella
+del 13: letterina, «trenino» a vuoto, «treno», bozza, riassunto. Il framework toglie il
+codice di contorno, ma le chiamate al modello restano quelle, e con loro il costo.
+
 ## Quanto costa
 
 Il modello è Claude Opus 5.5. L'esecuzione qui sopra ha consumato 7.000 token in
 ingresso e 559 in uscita: ai prezzi di listino di dicembre 2026 sono circa 4 centesimi di
-dollaro. Conviene comunque usare una chiave dedicata, con un limite di spesa basso.
+dollaro. Con LangChain la spesa è la stessa (6.810 token in ingresso e 497 in uscita).
+Conviene comunque usare una chiave dedicata, con un limite di spesa basso.
 
 ## Licenza
 
