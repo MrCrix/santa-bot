@@ -18,6 +18,7 @@ uv sync                      # installa le dipendenze, nelle versioni fissate in
 cp .env.example .env         # poi scrivete la vostra chiave in .env
 uv run giorno-13/agente.py L001   # il ciclo scritto a mano
 uv run giorno-14/agente.py L001   # lo stesso agente, con LangChain
+uv run giorno-15/agente.py L001 L002 L003   # con l'hook del budget
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -28,6 +29,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 |---|---|---|
 | 13 | [`giorno-13`](giorno-13/agente.py) | Il ciclo scritto a mano: modello, strumenti, risultati, e di nuovo modello |
 | 14 | [`giorno-14`](giorno-14/agente.py) | Lo stesso agente con LangChain: il ciclo lo fa `create_agent` |
+| 15 | [`giorno-15`](giorno-15/agente.py) | Un hook che blocca i regali oltre il budget, prima che finiscano nella bozza |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -91,6 +93,34 @@ dieci passi. Cambia chi scrive il ciclo.
 L'esecuzione del giorno 14 è del 12 dicembre 2026 e ha fatto gli stessi passi di quella
 del 13: letterina, «trenino» a vuoto, «treno», bozza, riassunto. Il framework toglie il
 codice di contorno, ma le chiamate al modello restano quelle, e con loro il costo.
+
+## Giorno 15: il budget lo controlla un hook
+
+Le istruzioni dicono al modello che il budget è di 100 euro, ma il saldo il modello non lo
+conosce: ogni letterina è un'esecuzione a sé. Il giorno 15 aggiunge un hook
+(`@wrap_tool_call`) che LangChain chiama al posto di ogni strumento. Se lo strumento è
+`scrivi_lista` e il regalo, al prezzo di catalogo, fa superare quello che c'è già in
+bozza, lo strumento non parte e al modello torna il motivo.
+
+Il tetto ai passi resta quello del giorno 14 ed è un controllo diverso: quando scatta ferma
+tutto l'agente. L'hook del budget ferma una sola azione, e l'agente continua.
+
+Prova vera del 13 dicembre 2026, con in bozza Giulia (24,90 euro) e Marco (49,00 euro) e la
+letterina di Sofia, che chiede un monopattino da 59,00 euro:
+
+| | Giorno 14, senza hook | Giorno 15, con l'hook |
+|---|---|---|
+| Passo 3 | Scrive il monopattino: totale 132,90 euro su 100 | Bloccato: restano 26,10 euro, nessuna riga scritta |
+| Passo 4 | Legge il totale, si accorge e corregge in `non_si_puo` | Scrive `non_si_puo` |
+| Bozza oltre il budget | Per un passo | Mai |
+| Passi | 5 | 5 |
+| Token | 7.487 in ingresso, 1.009 in uscita | 7.251 in ingresso, 755 in uscita |
+
+Senza hook stavolta il modello si è corretto da solo, perché `scrivi_lista` riporta il
+totale. Con l'hook non serve che se ne accorga: il conto lo fa il codice.
+
+Le tre letterine di fila con il giorno 15, partendo da una bozza vuota: 5, 4 e 5 passi,
+19.351 token in ingresso e 1.699 in uscita, circa 11 centesimi di dollaro.
 
 ## Quanto costa
 

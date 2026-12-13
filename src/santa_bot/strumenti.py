@@ -25,6 +25,17 @@ def _bozza() -> dict:
     return json.loads(BOZZA.read_text(encoding="utf-8")) if BOZZA.exists() else {}
 
 
+def prezzo_di_catalogo(codice: str) -> float | None:
+    """Il prezzo di un regalo, letto dal catalogo. None se il codice non esiste."""
+    regalo = next((r for r in _catalogo() if r["codice"] == codice), None)
+    return float(regalo["prezzo"]) if regalo else None
+
+
+def speso_in_bozza(tranne: str = "") -> float:
+    """Quanto è già assegnato nella bozza, senza contare la letterina `tranne`."""
+    return sum(r.get("prezzo", 0) for id_, r in _bozza().items() if id_ != tranne)
+
+
 def leggi_letterina(id_letterina: str) -> str:
     """Restituisce il testo di una letterina."""
     file = LETTERINE / f"{id_letterina}.txt"
