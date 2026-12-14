@@ -1,6 +1,7 @@
-"""I tre strumenti di Santa-bot: funzioni Python normali, senza niente di "AI".
+"""Gli strumenti di Santa-bot: funzioni Python normali, senza niente di "AI".
 
-Restano gli stessi dal giorno 13 in poi: cambia solo chi li chiama.
+I primi tre restano gli stessi dal giorno 13 in poi: cambia solo chi li chiama.
+Il quarto, scrivi_biglietto, arriva il giorno 16 insieme alla skill del biglietto.
 """
 
 import csv
@@ -11,6 +12,7 @@ RADICE = Path(__file__).resolve().parents[2]
 LETTERINE = RADICE / "dati" / "letterine"
 CATALOGO = RADICE / "dati" / "catalogo.csv"
 BOZZA = RADICE / "output" / "bozza-lista.json"
+BIGLIETTI = RADICE / "output" / "biglietti"
 
 BUDGET = 100.00  # euro, per tutte le letterine insieme
 ESITI = ("regalo", "non_si_puo")
@@ -83,3 +85,12 @@ def scrivi_lista(
         f"Bozza aggiornata: {id_letterina} -> {riga.get('regalo', esito)}. "
         f"Letterine in bozza: {len(bozza)}. Totale {totale:.2f} euro su {BUDGET:.2f} di budget."
     )
+
+
+def scrivi_biglietto(id_letterina: str, testo: str) -> str:
+    """Salva il biglietto di auguri per una letterina (dal giorno 16)."""
+    if not (LETTERINE / f"{id_letterina}.txt").exists():
+        raise ValueError(f"Non esiste nessuna letterina {id_letterina}.")
+    BIGLIETTI.mkdir(parents=True, exist_ok=True)
+    (BIGLIETTI / f"{id_letterina}.txt").write_text(testo.strip() + "\n", encoding="utf-8")
+    return f"Biglietto salvato per {id_letterina} ({len(testo.split())} parole)."

@@ -19,6 +19,7 @@ cp .env.example .env         # poi scrivete la vostra chiave in .env
 uv run giorno-13/agente.py L001   # il ciclo scritto a mano
 uv run giorno-14/agente.py L001   # lo stesso agente, con LangChain
 uv run giorno-15/agente.py L001 L002 L003   # con l'hook del budget
+uv run giorno-16/agente.py L001 L004        # con la skill del biglietto di auguri
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -30,6 +31,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 | 13 | [`giorno-13`](giorno-13/agente.py) | Il ciclo scritto a mano: modello, strumenti, risultati, e di nuovo modello |
 | 14 | [`giorno-14`](giorno-14/agente.py) | Lo stesso agente con LangChain: il ciclo lo fa `create_agent` |
 | 15 | [`giorno-15`](giorno-15/agente.py) | Un hook che blocca i regali oltre il budget, prima che finiscano nella bozza |
+| 16 | [`giorno-16`](giorno-16/agente.py) | Una skill per il biglietto di auguri, caricata solo quando una letterina lo chiede |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -121,6 +123,40 @@ totale. Con l'hook non serve che se ne accorga: il conto lo fa il codice.
 
 Le tre letterine di fila con il giorno 15, partendo da una bozza vuota: 5, 4 e 5 passi,
 19.351 token in ingresso e 1.699 in uscita, circa 11 centesimi di dollaro.
+
+## Giorno 16: una skill caricata quando serve
+
+Le regole del biglietto di auguri stanno in un file a parte,
+[`skills/biglietto-di-auguri/SKILL.md`](skills/biglietto-di-auguri/SKILL.md): un'intestazione
+con nome e descrizione, poi le istruzioni. Nelle istruzioni dell'agente finisce solo una
+riga per skill (49 token); il testo completo (348 token) il modello lo carica con lo
+strumento `carica_skill`, quando gli serve. Il biglietto lo salva `scrivi_biglietto`, in
+`output/biglietti/`.
+
+È lo schema delle skill descritto nella documentazione di LangChain: l'agente vede subito
+solo i nomi, il resto lo legge su richiesta.
+
+Prova vera del 14 dicembre 2026, con la bozza lasciata dal giorno 15:
+
+| | L001, Giulia | L004, Tommaso |
+|---|---|---|
+| Chiede il biglietto | No | Sì: "E mi scrivi un biglietto?" |
+| Skill caricata | No | Sì, al passo 2 |
+| Esito | Treno a vapore in legno (G01) | Pallone da calcio (G05), totale 85,90 su 100 |
+| Passi | 5 | 5 |
+| Token | 8.219 in ingresso, 542 in uscita | 10.032 in ingresso, 685 in uscita |
+
+Il biglietto scritto per Tommaso, 40 parole: cita il suo primo gol di testa, non nomina il
+regalo e chiude con la firma chiesta dalla skill.
+
+```text
+Caro Tommaso,
+ho saputo del tuo primo gol di testa! Che campione! Continua a giocare il sabato in cortile con il papà e a divertirti tanto. Ti auguro un Natale pieno di gioia.
+Un abbraccio dal Polo Nord, Babbo Natale
+```
+
+Con una skill sola il risparmio è piccolo; conta quando le skill sono tante, e intanto le
+regole del biglietto si cambiano senza toccare l'agente.
 
 ## Quanto costa
 
