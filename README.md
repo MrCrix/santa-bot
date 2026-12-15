@@ -21,6 +21,8 @@ uv run giorno-14/agente.py L001   # lo stesso agente, con LangChain
 uv run giorno-15/agente.py L001 L002 L003   # con l'hook del budget
 uv run giorno-16/agente.py L001 L004        # con la skill del biglietto di auguri
 uv run giorno-17/agente.py L001 L006 L005   # un grafo LangGraph smista le letterine
+uv run giorno-18/agente.py giro-1 L001 L002 L001 L004 L006 --guasto=L004   # un giro che si spegne...
+uv run giorno-18/agente.py giro-1                                         # ...e riprende
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -34,6 +36,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 | 15 | [`giorno-15`](giorno-15/agente.py) | Un hook che blocca i regali oltre il budget, prima che finiscano nella bozza |
 | 16 | [`giorno-16`](giorno-16/agente.py) | Una skill per il biglietto di auguri, caricata solo quando una letterina lo chiede |
 | 17 | [`giorno-17`](giorno-17/agente.py) | Un grafo LangGraph smista le letterine: valida, impossibile, sospetta |
+| 18 | [`giorno-18`](giorno-18/agente.py) | Un giro su tutte le letterine che, dopo un guasto, riprende dall'ultimo salvataggio |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -196,6 +199,36 @@ lo decide la struttura.
 Nota tecnica: `with_structured_output` di langchain-anthropic usa di default il tool
 calling forzato, che Claude Opus 5.5 non accetta. Per questo il nodo `smista` passa
 `method="json_schema"`.
+
+## Giorno 18: il giro riprende dopo un guasto
+
+Il grafo del giorno 17 diventa un giro: dopo ogni letterina torna al nodo `prossima`, che
+prende la letterina successiva della coda e salta quelle che hanno già un esito. Il grafo è
+compilato con un checkpointer (`SqliteSaver`, pacchetto `langgraph-checkpoint-sqlite`):
+dopo ogni passo LangGraph salva lo stato del giro in `output/giri.sqlite`, sotto il nome
+del giro, che è il `thread_id`. Per riprendere si rilancia lo stesso nome senza letterine:
+`stream(None, config)` riparte dall'ultimo salvataggio.
+
+Prova vera del 16 dicembre 2026, con la bozza vuota. Coda: L001 L002 L001 L004 L006, con
+un guasto simulato (`os._exit`) quando l'agente sta per evadere L004.
+
+| | Prima esecuzione | Ripresa, stesso `giro-1` |
+|---|---|---|
+| Che cosa fa | Giulia e Marco evase; la seconda L001 saltata (ha già un esito); L004 smistata, poi il guasto | Riparte dal nodo `evadi` di L004: pallone e biglietto; poi Anna, non si può |
+| Token | 16.966 in ingresso, 1.271 in uscita | 10.780 in ingresso, 765 in uscita |
+
+Senza checkpointer, al riavvio il giro ricomincerebbe da capo e rifarebbe Giulia, Marco e
+lo smistamento di Tommaso: i 16.966 token della prima esecuzione, spesi di nuovo. Un terzo
+lancio dello stesso giro non fa niente: "è già finito".
+
+`durability="sync"`: con il valore predefinito, `"async"`, LangGraph scrive il salvataggio
+mentre il nodo successivo è già partito. Nella prima prova, con il valore predefinito, lo
+spegnimento ha perso l'ultimo salvataggio e alla ripresa il grafo ha rifatto anche lo
+smistamento di Tommaso. Con `"sync"` ogni salvataggio è scritto prima del nodo dopo.
+
+Il checkpointer ricorda lo stato di un giro, cioè di un `thread_id`. Ricordare qualcosa tra
+giri diversi (per esempio chi ha già avuto un regalo l'anno scorso) è un'altra cosa, la
+memoria a lungo termine, che LangGraph tiene in uno store a parte.
 
 ## Quanto costa
 
