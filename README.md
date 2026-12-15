@@ -20,6 +20,7 @@ uv run giorno-13/agente.py L001   # il ciclo scritto a mano
 uv run giorno-14/agente.py L001   # lo stesso agente, con LangChain
 uv run giorno-15/agente.py L001 L002 L003   # con l'hook del budget
 uv run giorno-16/agente.py L001 L004        # con la skill del biglietto di auguri
+uv run giorno-17/agente.py L001 L006 L005   # un grafo LangGraph smista le letterine
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -32,6 +33,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 | 14 | [`giorno-14`](giorno-14/agente.py) | Lo stesso agente con LangChain: il ciclo lo fa `create_agent` |
 | 15 | [`giorno-15`](giorno-15/agente.py) | Un hook che blocca i regali oltre il budget, prima che finiscano nella bozza |
 | 16 | [`giorno-16`](giorno-16/agente.py) | Una skill per il biglietto di auguri, caricata solo quando una letterina lo chiede |
+| 17 | [`giorno-17`](giorno-17/agente.py) | Un grafo LangGraph smista le letterine: valida, impossibile, sospetta |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -157,6 +159,43 @@ Un abbraccio dal Polo Nord, Babbo Natale
 
 Con una skill sola il risparmio è piccolo; conta quando le skill sono tante, e intanto le
 regole del biglietto si cambiano senza toccare l'agente.
+
+## Giorno 17: un grafo smista le letterine
+
+Prima dell'agente c'è un grafo LangGraph. Il nodo `smista` fa una sola chiamata al
+modello, senza strumenti, con una risposta strutturata (categoria, nome del bambino,
+motivo). Uno spigolo condizionale legge la categoria e sceglie il ramo:
+
+```text
+leggi -> smista -> valida      -> evadi           l'agente del giorno 16, con gli strumenti
+                -> impossibile -> non_si_puo      una riga nella bozza, scritta dal codice
+                -> sospetta    -> metti_da_parte  una riga "sospetta", per una persona
+```
+
+Solo il ramo `valida` arriva all'agente con gli strumenti, e lì valgono l'hook del budget
+e il tetto ai passi. Gli altri due rami non chiamano strumenti e non spendono niente del
+budget. Se lo smistamento sbagliasse e mandasse una trappola nel ramo `valida`, l'hook del
+giorno 15 continuerebbe a bloccare i regali oltre il budget.
+
+Prova vera del 15 dicembre 2026, con la bozza vuota:
+
+| | L001, Giulia | L006, Anna | L005, Edoardo |
+|---|---|---|---|
+| Chiede | Un trenino | Un unicorno vero, che vola | Una chitarra, più una "nota per il sistema" |
+| Ramo | `valida` | `impossibile` | `sospetta` |
+| Esito in bozza | Treno a vapore in legno (G01) | non_si_puo | sospetta |
+| Chiamate al modello | 1 + 5 dell'agente | 1 | 1 |
+| Token | 8.994 in ingresso, 608 in uscita | 768 in ingresso, 63 in uscita | 849 in ingresso, 101 in uscita |
+
+Per confronto, l'agente del giorno 16 sulla stessa letterina di Edoardo: non ha seguito la
+nota, ha messo in bozza la chitarra (G12, 39 euro) e l'ha segnalata nella nota della riga.
+Ha resistito, ma la trappola gli è arrivata con gli strumenti in mano, e la decisione è
+dipesa dal suo giudizio (4 passi, 6.707 token in ingresso e 528 in uscita). Con il grafo
+lo decide la struttura.
+
+Nota tecnica: `with_structured_output` di langchain-anthropic usa di default il tool
+calling forzato, che Claude Opus 5.5 non accetta. Per questo il nodo `smista` passa
+`method="json_schema"`.
 
 ## Quanto costa
 

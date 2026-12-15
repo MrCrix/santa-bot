@@ -2,6 +2,7 @@
 
 I primi tre restano gli stessi dal giorno 13 in poi: cambia solo chi li chiama.
 Il quarto, scrivi_biglietto, arriva il giorno 16 insieme alla skill del biglietto.
+Dal giorno 17 la bozza accetta anche l'esito "sospetta", che scrive il grafo.
 """
 
 import csv
@@ -15,7 +16,7 @@ BOZZA = RADICE / "output" / "bozza-lista.json"
 BIGLIETTI = RADICE / "output" / "biglietti"
 
 BUDGET = 100.00  # euro, per tutte le letterine insieme
-ESITI = ("regalo", "non_si_puo")
+ESITI = ("regalo", "non_si_puo", "sospetta")  # "sospetta" dal giorno 17
 
 
 def _catalogo() -> list[dict]:
