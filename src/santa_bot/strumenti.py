@@ -7,13 +7,16 @@ Dal giorno 17 la bozza accetta anche l'esito "sospetta", che scrive il grafo.
 
 import csv
 import json
+import os
 from pathlib import Path
 
 RADICE = Path(__file__).resolve().parents[2]
 LETTERINE = RADICE / "dati" / "letterine"
 CATALOGO = RADICE / "dati" / "catalogo.csv"
-BOZZA = RADICE / "output" / "bozza-lista.json"
-BIGLIETTI = RADICE / "output" / "biglietti"
+# La cartella dei file scritti da Santa-bot; SANTA_BOT_OUTPUT la sposta altrove.
+OUTPUT = Path(os.environ.get("SANTA_BOT_OUTPUT") or RADICE / "output")
+BOZZA = OUTPUT / "bozza-lista.json"
+BIGLIETTI = OUTPUT / "biglietti"
 
 BUDGET = 100.00  # euro, per tutte le letterine insieme
 ESITI = ("regalo", "non_si_puo", "sospetta")  # "sospetta" dal giorno 17
@@ -79,7 +82,7 @@ def scrivi_lista(
             "prezzo": float(regalo["prezzo"]),
         }
     bozza = _bozza() | {id_letterina: riga}
-    BOZZA.parent.mkdir(exist_ok=True)
+    BOZZA.parent.mkdir(parents=True, exist_ok=True)
     BOZZA.write_text(json.dumps(bozza, ensure_ascii=False, indent=2), encoding="utf-8")
     totale = sum(r.get("prezzo", 0) for r in bozza.values())
     return (

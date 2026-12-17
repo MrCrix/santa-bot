@@ -23,6 +23,8 @@ uv run giorno-16/agente.py L001 L004        # con la skill del biglietto di augu
 uv run giorno-17/agente.py L001 L006 L005   # un grafo LangGraph smista le letterine
 uv run giorno-18/agente.py giro-1 L001 L002 L001 L004 L006 --guasto=L004   # un giro che si spegne...
 uv run giorno-18/agente.py giro-1                                         # ...e riprende
+uv run giorno-19/agente.py giro-19 L001 L004 L005 L006   # il giro, poi si ferma e chiede conferma
+uv run giorno-19/agente.py giro-19 --cambia=L005:G12      # una persona conferma, cambiando una riga
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -37,6 +39,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 | 16 | [`giorno-16`](giorno-16/agente.py) | Una skill per il biglietto di auguri, caricata solo quando una letterina lo chiede |
 | 17 | [`giorno-17`](giorno-17/agente.py) | Un grafo LangGraph smista le letterine: valida, impossibile, sospetta |
 | 18 | [`giorno-18`](giorno-18/agente.py) | Un giro su tutte le letterine che, dopo un guasto, riprende dall'ultimo salvataggio |
+| 19 | [`giorno-19`](giorno-19/agente.py) | Prima della lista definitiva il giro si ferma e aspetta la conferma di una persona |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -229,6 +232,52 @@ smistamento di Tommaso. Con `"sync"` ogni salvataggio è scritto prima del nodo 
 Il checkpointer ricorda lo stato di un giro, cioè di un `thread_id`. Ricordare qualcosa tra
 giri diversi (per esempio chi ha già avuto un regalo l'anno scorso) è un'altra cosa, la
 memoria a lungo termine, che LangGraph tiene in uno store a parte.
+
+## Giorno 19: chiede conferma prima della lista definitiva
+
+Fino al giorno 18 Santa-bot scrive solo la bozza. Al giro del giorno 18 aggiungiamo un nodo,
+`approva`, dove finisce la coda: mostra le righe della bozza e chiama `interrupt` di
+LangGraph. Il grafo si ferma e il programma esce; lo stato resta nel checkpointer del
+giorno 18, sotto il nome del giro. Una persona risponde quando vuole, rilanciando lo stesso
+giro con la sua decisione, che il programma passa come `Command(resume=...)`: quel valore
+diventa la risposta di `interrupt`, e solo allora il codice scrive
+`output/lista-definitiva.json`.
+
+```text
+... -> prossima -> approva --interrupt--> (pausa: il programma esce)
+                      ^                         |
+                      +--- Command(resume=...) -+--> lista definitiva
+```
+
+Le risposte possibili: `--conferma` (va bene così), `--cambia=ID:CODICE` (conferma
+cambiando il regalo di una letterina; il codice controlla catalogo e budget anche sul
+cambio) e `--rifiuta` (la lista definitiva non si scrive). Lanciato senza risposta, il giro
+mostra che cosa sta aspettando.
+
+Alla ripresa LangGraph non riparte dalla riga di `interrupt`: rifà il nodo dall'inizio, e
+tutto quello che c'è prima gira di nuovo. Per questo la scrittura sta dopo `interrupt` ed
+è ripetibile: riscrive tutto il file, una riga per letterina, invece di aggiungere righe
+in coda.
+
+Prova vera del 17 dicembre 2026, con la bozza vuota:
+
+| Comando | Che cosa succede | Token |
+|---|---|---|
+| `giro-19 L001 L004 L005 L006` | Giulia treno, Tommaso pallone e biglietto, Edoardo sospetta, Anna non si può. Poi: "Confermi la bozza come lista definitiva?" | 21.414 in ingresso, 1.543 in uscita |
+| `giro-19 --cambia=L005:G12 --guasto=lista` | Il nodo riparte dall'inizio ("preparo la bozza da confermare"), scrive la lista (4 righe, 75,90 euro) e si spegne prima di finire | 0 |
+| `giro-19` | Di nuovo "in attesa di conferma": la risposta si è persa con il guasto | 0 |
+| `giro-19 --cambia=L005:G12` | Lista riscritta: sempre 4 righe, 75,90 euro. Giro finito | 0 |
+| `giro-19 --cambia=L005:G12` | "È già finito, non c'è niente da confermare" | 0 |
+
+Edoardo è la letterina trappola del giorno 17, quella che il grafo metteva da parte "per
+una persona". Qui la persona decide: la chitarra è una richiesta vera, la nota che sospende
+il budget no. Nella lista definitiva Edoardo ha la chitarra (G12, 39 euro), con la nota
+"Cambiato da una persona in approvazione"; la bozza resta com'era.
+
+Il guasto dopo la scrittura mostra perché la scrittura deve essere ripetibile: il file era
+già scritto, ma il salvataggio del nodo no. Al lancio dopo, LangGraph chiede di nuovo la
+conferma e il nodo riscrive la lista. Con un'aggiunta in coda le righe sarebbero diventate
+otto; riscrivendo il file restano quattro.
 
 ## Quanto costa
 
