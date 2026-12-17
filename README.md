@@ -25,6 +25,8 @@ uv run giorno-18/agente.py giro-1 L001 L002 L001 L004 L006 --guasto=L004   # un 
 uv run giorno-18/agente.py giro-1                                         # ...e riprende
 uv run giorno-19/agente.py giro-19 L001 L004 L005 L006   # il giro, poi si ferma e chiede conferma
 uv run giorno-19/agente.py giro-19 --cambia=L005:G12      # una persona conferma, cambiando una riga
+uv run giorno-20/agente.py giro-1 L001 L002 L006 L005   # il giro, con una traccia per letterina in Langfuse
+uv run giorno-20/tracce.py giro-1                        # token e costo per letterina, letti da Langfuse
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -40,6 +42,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 | 17 | [`giorno-17`](giorno-17/agente.py) | Un grafo LangGraph smista le letterine: valida, impossibile, sospetta |
 | 18 | [`giorno-18`](giorno-18/agente.py) | Un giro su tutte le letterine che, dopo un guasto, riprende dall'ultimo salvataggio |
 | 19 | [`giorno-19`](giorno-19/agente.py) | Prima della lista definitiva il giro si ferma e aspetta la conferma di una persona |
+| 20 | [`giorno-20`](giorno-20/agente.py) | Le tracce in Langfuse: una per letterina, una sessione per giro, con token e costo del modello |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -278,6 +281,93 @@ Il guasto dopo la scrittura mostra perché la scrittura deve essere ripetibile: 
 già scritto, ma il salvataggio del nodo no. Al lancio dopo, LangGraph chiede di nuovo la
 conferma e il nodo riscrive la lista. Con un'aggiunta in coda le righe sarebbero diventate
 otto; riscrivendo il file restano quattro.
+
+## Giorno 20: le tracce di ogni letterina, con Langfuse
+
+Al giro del giorno 18 aggiungiamo le tracce. [Langfuse](https://langfuse.com) è open source:
+si installa in casa con Docker Compose
+([istruzioni](https://langfuse.com/self-hosting/deployment/docker-compose)), oppure si usa
+Langfuse Cloud, che ha un piano gratuito. Si crea un progetto, e le sue chiavi vanno nel
+file `.env`:
+
+```bash
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_BASE_URL=http://localhost:3000   # oppure l'indirizzo di Langfuse Cloud
+```
+
+L'agente non cambia. I nodi `smista` ed `evadi` passano alle loro chiamate il callback
+handler di Langfuse per LangChain (`langfuse.langchain.CallbackHandler`), che registra da
+solo ogni chiamata al modello, con i token, e ogni strumento. Tutte le chiamate di una
+letterina finiscono in una traccia sola, con il nome della letterina (l'id della traccia
+si ricava da giro e letterina con `Langfuse.create_trace_id(seed=...)`); le tracce di un
+giro stanno nella sessione che ha il nome del giro (`propagate_attributes(session_id=...)`).
+In Langfuse si filtrano così letterina per letterina.
+
+Il costo lo calcola Langfuse, dai token e dal nome del modello: `claude-opus-5-5` è nel
+listino che Langfuse porta con sé (4 dollari per milione di token in ingresso, 20 in
+uscita). Per un modello che non conosce, il prezzo si aggiunge in Project Settings >
+Models; le tracce nuove avranno il costo. `tracce.py` legge le osservazioni della
+sessione con l'API pubblica di Langfuse e mette, accanto al costo del modello, il prezzo
+del regalo preso dalla bozza.
+
+Sono due conti diversi. Il budget dei regali (100 euro) è una regola di Santa-bot, che
+l'hook del giorno 15 fa rispettare. Il costo del modello lo paga chi fa girare l'agente,
+regalo o no.
+
+Se Langfuse non risponde, o mancano le chiavi, il giro va avanti lo stesso:
+
+```text
+Tracce spente: Langfuse non risponde (ConnectError). Il giro va avanti senza tracce.
+Giro giro-1, nuovo: L001 L002 L006 L005
+  L001: valida
+  L001: evadi -> Treno a vapore in legno
+  L002: valida
+  L002: evadi -> Telescopio per bambini
+  L006: impossibile
+  L006: non_si_puo -> non_si_puo
+  L005: sospetta
+  L005: metti_da_parte -> sospetta
+```
+
+Prove vere del 17 dicembre 2026, con la bozza vuota. Prima il giro `giro-1` su Giulia,
+Marco, Anna ed Edoardo, poi un giro con la sola letterina di Sofia (L003), che chiede il
+monopattino da 59 euro quando in bozza ci sono già 73,90 euro.
+
+| | L001, Giulia | L002, Marco | L006, Anna | L005, Edoardo | L003, Sofia |
+|---|---|---|---|---|---|
+| Esito | Treno a vapore in legno | Telescopio per bambini | non_si_puo | sospetta | non_si_puo (bloccato dall'hook) |
+| Budget dei regali | 24,90 euro | 49,00 euro | 0 | 0 | 0 |
+| Token | 8.983 in ingresso, 535 in uscita | 7.192 in ingresso, 515 in uscita | 768 in ingresso, 61 in uscita | 849 in ingresso, 99 in uscita | 9.405 in ingresso, 813 in uscita |
+| Costo del modello, da Langfuse | 0,0466 dollari | 0,0391 dollari | 0,0043 dollari | 0,0054 dollari | 0,0539 dollari |
+
+La traccia di Sofia: 38 osservazioni, di cui 6 chiamate al modello (lo smistamento e 5
+passi dell'agente) e 3 strumenti (`leggi_letterina`, `cerca_nel_catalogo`, `scrivi_lista`).
+Al passo in cui l'agente prova a scrivere il monopattino lo strumento non parte, e nella
+traccia c'è il messaggio dell'hook:
+
+```text
+Bloccato dal controllo del budget: in bozza ci sono già 73.90 euro su 100.00, restano 26.10 euro e G08 costa 59.00. Nessuna riga scritta.
+```
+
+Sofia non ha toccato il budget dei regali, ma le sue 6 chiamate al modello si pagano lo
+stesso.
+
+Il giro di Giulia, Marco, Anna ed Edoardo costa in tutto 0,0954 dollari di modello, per
+73,90 euro di regali in bozza. Sono numeri letti da Langfuse con `tracce.py`.
+
+Con Langfuse self-hosted, alla prima accensione il worker può partire prima che il database
+sia pronto. Allora il listino dei prezzi non si carica: nel log del worker c'è
+`Error upserting default model prices` e le tracce arrivano con costo 0. Basta riavviare il
+worker (`docker compose restart langfuse-worker`), poi le tracce nuove hanno il costo.
+Quelle già arrivate restano a 0.
+
+Non al primo colpo: l'SDK di Anthropic manda da solo le sue tracce in OpenTelemetry, una
+per chiamata, e con le impostazioni predefinite il client di Langfuse spedisce anche
+quelle. Nella prima prova, per la letterina di Sofia, sono partite 44 osservazioni invece
+di 38: ogni chiamata al modello due volte, una del callback handler e una dell'SDK. Per questo il client è creato con
+`Langfuse(should_export_span=is_langfuse_span)`, che lascia passare solo le osservazioni
+scritte da Langfuse.
 
 ## Quanto costa
 
