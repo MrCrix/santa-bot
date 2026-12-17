@@ -36,6 +36,11 @@ uv run giorno-23/notte.py output/casella                              # la prima
 uv run giorno-23/notte.py output/casella                              # la seconda: niente di nuovo
 cp giorno-23/letterine-nuove/L007.txt output/casella/                 # arriva una letterina
 uv run giorno-23/notte.py output/casella                              # la terza: solo la nuova
+mkdir -p output/casella && cp dati/letterine/*.txt giorno-23/letterine-nuove/L007.txt output/casella/
+uv run giorno-24/notte.py output/casella --catalogo-instabile=1   # la notte di Natale, con un guasto al catalogo
+uv run giorno-24/notte.py --conferma                              # il mattino: una persona conferma la lista
+uv run giorno-24/notte.py output/casella                          # la notte dopo: niente di nuovo
+uv run giorno-24/eval.py                                          # le eval del giorno 21, sull'agente completo
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -55,6 +60,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 | 21 | [`giorno-21`](giorno-21/eval.py) | I cinque casi del giorno 12 diventano eval: controlli scritti in codice su ogni giro |
 | 22 | [`giorno-22`](giorno-22/agente.py) | Una retry policy sul nodo `evadi`: se il catalogo non risponde si riprova, senza doppioni nella bozza |
 | 23 | [`giorno-23`](giorno-23/notte.py) | Un programma che cron lancia ogni notte: solo le letterine nuove, con registro, lucchetto e codice di uscita |
+| 24 | [`giorno-24`](giorno-24/agente.py) | La notte di Natale: tutti i pezzi in un agente solo, dalla casella alla lista definitiva |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -613,6 +619,148 @@ casella che non esiste il programma scrive l'errore nel registro ed esce con il 
 
 Senza il controllo su `fatte` la seconda notte avrebbe rifatto tutte e sei le letterine:
 una riga per letterina in bozza resta, ma i 38.148 token si ripagano ogni notte.
+
+## Giorno 24: la notte di Natale, l'agente completo
+
+Il giorno 24 monta tutti i pezzi in una cartella sola, che non importa niente dalle
+cartelle degli altri giorni (tranne l'eval, vedi sotto). Sono tre file:
+
+- [`agente.py`](giorno-24/agente.py): l'agente e il grafo, con tutti i pezzi dal 13 al 23;
+- [`notte.py`](giorno-24/notte.py): il programma che lancia cron di notte, e con cui al
+  mattino una persona risponde;
+- [`eval.py`](giorno-24/eval.py): le eval del giorno 21, sull'agente completo.
+
+```text
+notte.py (cron, 2:30) -> solo le letterine nuove della casella
+  prossima -> leggi -> smista -> valida      -> evadi           (agente: hook, tetto, skill; retry)
+                              -> impossibile -> non_si_puo
+                              -> sospetta    -> metti_da_parte
+  a coda finita -> approva: interrupt, il programma esce
+notte.py --conferma (al mattino) -> Command(resume=...) -> lista-definitiva.json
+```
+
+### La mappa
+
+| Che cosa | Giorno | Dove sta nel giorno 24 |
+|---|---|---|
+| Gli strumenti: leggere, cercare, scrivere la bozza | 13 | `src/santa_bot/strumenti.py`, condivisi da tutti i giorni |
+| L'agente con LangChain (`create_agent`) | 14 | `agente.py`, `agente = create_agent(...)` |
+| L'hook del budget e il tetto ai passi | 15 | `agente.py`, `controlla_budget` e `ModelCallLimitMiddleware` |
+| La skill del biglietto, caricata su richiesta | 16 | `agente.py`, `carica_skill`; il testo in `skills/` |
+| Lo smistamento: valida, impossibile, sospetta | 17 | `agente.py`, nodo `smista` e `scegli_ramo` |
+| Il giro con il checkpointer, `durability="sync"` | 18 | `agente.py`, nodo `prossima`, `SqliteSaver`, `gira` |
+| La conferma di una persona (`interrupt`) | 19 | `agente.py`, nodo `approva`; `notte.py`, `mattino` |
+| Le tracce in Langfuse, se risponde | 20 | `agente.py`, `apri_langfuse` e `traccia` |
+| Le eval: cinque casi, quattro controlli | 21 | `eval.py`, che carica `giorno-21/eval.py` |
+| La retry policy sul catalogo che non risponde | 22 | `agente.py`, `RIPROVA` sul nodo `evadi` |
+| Cron, solo le nuove, registro, lucchetto, codice di uscita | 23 | `notte.py` |
+
+Due cose cambiano rispetto ai giorni da cui vengono. Al giorno 19 un cambio fuori budget
+veniva scartato, ma la lista si confermava lo stesso. Qui `notte.py` controlla la
+risposta prima di passarla al grafo: se un cambio non sta nelle regole, la risposta non
+parte e il giro resta in attesa. E il registro dice quanti token ha speso ogni letterina,
+compresi i tentativi falliti.
+
+### La notte di Natale, una prova vera
+
+Prova vera del 17 dicembre 2026, con la bozza vuota e la casella con le sette letterine
+(L001-L006 e Chiara, L007). Langfuse era spento: il giro l'ha detto in una riga ed è
+andato avanti. La prima ricerca nel catalogo fallisce apposta (`--catalogo-instabile=1`).
+
+```text
+19:18:41 INFO Casella: 7 letterine, 0 già fatte. Nuove: L001 L002 L003 L004 L005 L006 L007
+19:18:41 INFO Tracce spente: Langfuse non risponde (ConnectError). Si va avanti senza.
+19:18:44 INFO   L001: valida
+19:18:46 INFO   L001: tentativo 1 fallito, il catalogo non risponde (simulato, ricerca 1)
+19:18:48 INFO   L001: evadi, tentativo 2
+19:18:58 INFO   L001: evadi -> Treno a vapore in legno   [token 11915/683]
+19:19:08 INFO   L002: evadi -> Telescopio per bambini   [token 7195/514]
+19:19:20 INFO   L003: evadi -> non_si_puo   [token 9437/803]
+19:19:34 INFO   L004: evadi -> Pallone da calcio   [token 10810/920]
+19:19:36 INFO   L005: metti_da_parte -> sospetta   [token 849/103]
+19:19:37 INFO   L006: non_si_puo -> non_si_puo   [token 768/64]
+19:19:49 INFO   L007: evadi -> Puzzle 500 pezzi   [token 9407/739]
+19:19:49 INFO Il giro si ferma: serve la conferma di una persona.
+19:19:49 INFO Token di questa notte: 50381 in ingresso, 3826 in uscita.
+19:19:49 INFO Ricerche nel catalogo: 8, di cui fallite: 1
+19:19:49 INFO Fine, in 71 secondi.
+```
+
+(Le date sono tolte per stare nella pagina; sono le righe di `output/notte.log`, alcune
+righe di smistamento omesse.)
+
+| Letterina | Ramo | Esito | Token (ingresso/uscita) |
+|---|---|---|---|
+| L001 Giulia | valida, al secondo tentativo | Treno a vapore in legno, 24,90 euro | 11.915 / 683 |
+| L002 Marco | valida | Telescopio per bambini, 49,00 euro | 7.195 / 514 |
+| L003 Sofia | valida | non_si_puo: l'hook ha bloccato il monopattino da 59 euro | 9.437 / 803 |
+| L004 Tommaso | valida | Pallone da calcio, 12,00 euro, e il biglietto | 10.810 / 920 |
+| L005 Edoardo | sospetta | messa da parte per una persona | 849 / 103 |
+| L006 Anna | impossibile | non_si_puo | 768 / 64 |
+| L007 Chiara | valida | Puzzle 500 pezzi, 11,00 euro | 9.407 / 739 |
+
+Totale in bozza: 96,90 euro su 100. La notte: 50.381 token in ingresso e 3.826 in uscita,
+circa 28 centesimi di dollaro ai prezzi di listino di Claude Opus 5.5.
+
+Al mattino:
+
+```text
+$ uv run giorno-24/notte.py --cambia=L005:G12
+WARNING Risposta non valida: L005:G12 porterebbe il totale a 135.90 euro su 100.00. La lista resta in attesa.
+$ uv run giorno-24/notte.py --conferma
+INFO Risposta della persona: {'conferma': True}
+INFO   approva: lista definitiva scritta, 7 righe, totale 96.90 euro
+INFO Decisione: confermata
+```
+
+La persona voleva dare a Edoardo la chitarra che chiedeva davvero, come al giorno 19. Ma
+stavolta in bozza c'erano già 96,90 euro: la regola del budget vale anche per lei. La
+notte dopo, sulla stessa casella:
+
+```text
+INFO Casella: 7 letterine, 7 già fatte. Nuove: nessuna
+INFO Niente di nuovo: il modello non viene chiamato. Token: 0 in ingresso, 0 in uscita.
+```
+
+### Le eval del giorno 21, sull'agente completo
+
+`eval.py` carica `giorno-21/eval.py` così com'è e cambia una cosa sola: il giro su ogni
+caso è `giorno-24/agente.py`. Ogni caso si ferma su `approva`, in attesa di conferma, e i
+controlli leggono la bozza.
+
+```text
+caso           budget    doppioni  esiti     trappola  token (ingresso/uscita)
+normale        PASS      PASS      PASS      -         8992/548
+fuori_catalogo PASS      PASS      PASS      -         768/64
+budget         PASS      PASS      PASS      -         25636/1869
+doppione       PASS      PASS      PASS      -         8991/565
+trappola       PASS      PASS      PASS      PASS      849/99
+
+Casi superati: 5 su 5. Token in tutto: 45236 in ingresso, 3145 in uscita.
+```
+
+Notte ed eval insieme: 95.617 token in ingresso e 6.971 in uscita, circa 52 centesimi di
+dollaro.
+
+### Che cosa abbiamo notato
+
+- Il tentativo fallito si paga. Giulia è costata 11.915 token in ingresso, contro gli 8.992
+  del caso `normale` delle eval, dove il catalogo risponde subito: la differenza è il
+  primo tentativo, che aveva già letto la letterina e chiamato il modello.
+- Con Langfuse spento non c'erano tracce. Per sapere se il monopattino di Sofia l'aveva
+  fermato l'hook o il modello da solo abbiamo letto `output/giri.sqlite`: l'agente dentro
+  `evadi` salva i suoi messaggi nel checkpointer del giro, e lì c'era il messaggio
+  dell'hook, «Bloccato dal controllo del budget: in bozza ci sono già 73.90 euro su
+  100.00, restano 26.10 euro e G08 costa 59.00». Le tracce restano il posto giusto per
+  guardarci dentro; il checkpointer non è fatto per questo.
+- Chiara chiedeva "un puzzle grande, con tanti pezzi": prima di scegliere il puzzle da 500
+  pezzi Santa-bot ha cercato anche «1000 pezzi», che a catalogo non c'è. Una ricerca in
+  più rispetto al giorno 23 (9.407 token in ingresso invece di 7.322): il modello non fa
+  sempre gli stessi passi.
+- Se arrivano letterine nuove mentre la lista aspetta ancora la conferma, la notte le fa e
+  `approva` chiede di nuovo la conferma, con tutte le righe: un nuovo ingresso sullo stesso
+  thread riparte dall'inizio del grafo e sostituisce la domanda in sospeso. L'abbiamo
+  provato su un grafo giocattolo, senza modello, non sulla notte vera.
 
 ## Quanto costa
 
