@@ -31,6 +31,11 @@ uv run giorno-21/eval.py            # i cinque casi del giorno 12, con i control
 uv run giorno-21/eval.py --prova    # i controlli su una bozza sbagliata apposta, senza modello
 uv run giorno-22/agente.py giro-1 L001 L002 --catalogo-instabile=2   # il catalogo non risponde, il grafo riprova
 uv run giorno-22/doppione.py                                          # riprovare una scrittura che non è idempotente (senza modello)
+mkdir -p output/casella && cp dati/letterine/*.txt output/casella/   # la casella delle letterine
+uv run giorno-23/notte.py output/casella                              # la prima notte
+uv run giorno-23/notte.py output/casella                              # la seconda: niente di nuovo
+cp giorno-23/letterine-nuove/L007.txt output/casella/                 # arriva una letterina
+uv run giorno-23/notte.py output/casella                              # la terza: solo la nuova
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -49,6 +54,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 | 20 | [`giorno-20`](giorno-20/agente.py) | Le tracce in Langfuse: una per letterina, una sessione per giro, con token e costo del modello |
 | 21 | [`giorno-21`](giorno-21/eval.py) | I cinque casi del giorno 12 diventano eval: controlli scritti in codice su ogni giro |
 | 22 | [`giorno-22`](giorno-22/agente.py) | Una retry policy sul nodo `evadi`: se il catalogo non risponde si riprova, senza doppioni nella bozza |
+| 23 | [`giorno-23`](giorno-23/notte.py) | Un programma che cron lancia ogni notte: solo le letterine nuove, con registro, lucchetto e codice di uscita |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -548,6 +554,65 @@ Note tecniche:
 - Riprovare il nodo intero rifà tutto l'agente. Si può riprovare anche più in piccolo, il
   solo strumento, con `ToolRetryMiddleware` di LangChain; qui il punto è il nodo del
   grafo.
+
+## Giorno 23: gira da solo, ogni notte
+
+Fin qui Santa-bot partiva quando lo lanciavamo noi. Il giorno 23 lo fa partire uno
+scheduler esterno, cron, una volta per notte. Cron lancia
+[`giorno-23/notte.py`](giorno-23/notte.py), che guarda la casella delle letterine e passa
+al grafo del giorno 18 ([`giorno-23/agente.py`](giorno-23/agente.py), lo stesso grafo, con
+il file del checkpointer nella cartella `output`) solo le letterine nuove.
+
+Chi ricorda le letterine già fatte è il checkpointer del giorno 18. Tutte le notti usano lo
+stesso `thread_id`, `notti`: un nuovo ingresso sullo stesso thread non azzera lo stato, e
+il campo `fatte` si accumula da una notte all'altra. Prima di chiamare il modello
+`notte.py` legge `fatte` con `get_state` e lo confronta con i file della casella. Se non
+c'è niente di nuovo esce subito, senza chiamare il modello. Se una notte si ferma a metà,
+la letterina interrotta non è in `fatte`, e la notte dopo si rifà.
+
+La riga di crontab, da aggiungere a mano con `crontab -e` (ogni notte alle 2:30, con i
+percorsi completi, perché cron non parte dal vostro terminale):
+
+```text
+30 2 * * * cd $HOME/santa-bot && $HOME/.local/bin/uv run giorno-23/notte.py $HOME/santa-bot/output/casella
+```
+
+Un programma che parte da solo nessuno lo guarda, e allora deve fare tre cose in più:
+
+- un registro, `output/notte.log`, con data e ora di ogni riga;
+- un lucchetto, `flock` su `output/notte.lock`: se una notte è ancora in corso, la
+  seconda esce subito. Lo libera il sistema operativo quando il processo finisce, anche se
+  si spegne di colpo;
+- un codice di uscita: 0 tutto bene, 1 errore (nel registro c'è il motivo), 2 un'altra
+  notte ancora in corso.
+
+Prova vera del 17 dicembre 2026, con la bozza vuota e le notti lanciate a mano, una dopo
+l'altra (su questo computer nessuna riga di crontab è stata installata). Il registro:
+
+```text
+2026-12-17 19:04:54 INFO Casella: 6 letterine, 0 già fatte. Nuove: L001 L002 L003 L004 L005 L006
+2026-12-17 19:05:49 INFO Token di questa notte: 38148 in ingresso, 3017 in uscita.
+2026-12-17 19:05:59 INFO Casella: 6 letterine, 6 già fatte. Nuove: nessuna
+2026-12-17 19:05:59 INFO Niente di nuovo: il modello non viene chiamato. Token: 0 in ingresso, 0 in uscita.
+2026-12-17 19:06:10 WARNING Un'altra notte è ancora in corso: esco senza fare niente.
+2026-12-17 19:06:12 INFO Casella: 7 letterine, 6 già fatte. Nuove: L007
+2026-12-17 19:06:25 INFO   L007: evadi -> Puzzle 500 pezzi
+```
+
+| | Prima notte | Seconda notte | Terza notte, con L007 |
+|---|---|---|---|
+| Letterine nuove | 6 | 0 | 1 (Chiara, un puzzle) |
+| Che cosa fa | Treno, telescopio, monopattino "non si può" (budget), pallone e biglietto, Edoardo sospetta, Anna non si può | Esce: niente di nuovo | Puzzle 500 pezzi (G10), totale 96,90 su 100 |
+| Token | 38.148 in ingresso, 3.017 in uscita | 0 | 7.322 in ingresso, 571 in uscita |
+| Durata | 60 secondi | 4 secondi | 18 secondi |
+| Codice di uscita | 0 | 0 | 0 |
+
+Durante la terza notte abbiamo lanciato un secondo `notte.py` tre secondi dopo il primo:
+ha trovato il lucchetto preso ed è uscito con il codice 2, senza toccare la bozza. Con una
+casella che non esiste il programma scrive l'errore nel registro ed esce con il codice 1.
+
+Senza il controllo su `fatte` la seconda notte avrebbe rifatto tutte e sei le letterine:
+una riga per letterina in bozza resta, ma i 38.148 token si ripagano ogni notte.
 
 ## Quanto costa
 
