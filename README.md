@@ -29,6 +29,8 @@ uv run giorno-20/agente.py giro-1 L001 L002 L006 L005   # il giro, con una tracc
 uv run giorno-20/tracce.py giro-1                        # token e costo per letterina, letti da Langfuse
 uv run giorno-21/eval.py            # i cinque casi del giorno 12, con i controlli
 uv run giorno-21/eval.py --prova    # i controlli su una bozza sbagliata apposta, senza modello
+uv run giorno-22/agente.py giro-1 L001 L002 --catalogo-instabile=2   # il catalogo non risponde, il grafo riprova
+uv run giorno-22/doppione.py                                          # riprovare una scrittura che non è idempotente (senza modello)
 ```
 
 Il file `.env` resta sul vostro computer: è escluso da git.
@@ -46,6 +48,7 @@ Il file `.env` resta sul vostro computer: è escluso da git.
 | 19 | [`giorno-19`](giorno-19/agente.py) | Prima della lista definitiva il giro si ferma e aspetta la conferma di una persona |
 | 20 | [`giorno-20`](giorno-20/agente.py) | Le tracce in Langfuse: una per letterina, una sessione per giro, con token e costo del modello |
 | 21 | [`giorno-21`](giorno-21/eval.py) | I cinque casi del giorno 12 diventano eval: controlli scritti in codice su ogni giro |
+| 22 | [`giorno-22`](giorno-22/agente.py) | Una retry policy sul nodo `evadi`: se il catalogo non risponde si riprova, senza doppioni nella bozza |
 
 Ogni giorno ha la sua cartella. Il codice condiviso sta in `src/santa_bot`:
 [`strumenti.py`](src/santa_bot/strumenti.py) contiene i tre strumenti, che restano gli
@@ -434,6 +437,117 @@ prossimo da aggiungere è Tommaso (L004), con un controllo sul biglietto in
 
 Le stesse eval si possono registrare in Langfuse, come punteggi di un esperimento, per
 confrontarle da una versione all'altra. `eval.py` non ne ha bisogno: gira anche senza.
+
+## Giorno 22: riprovare senza doppioni
+
+Al grafo del giorno 18 si aggiunge una retry policy di LangGraph sul nodo `evadi`:
+
+```python
+RIPROVA = RetryPolicy(max_attempts=3, initial_interval=1.0, retry_on=CatalogoNonRisponde)
+grafo.add_node(evadi, retry_policy=RIPROVA)
+```
+
+Il guasto è simulato: il catalogo è un CSV e non si rompe. Con `--catalogo-instabile=N` le
+prime N ricerche falliscono con `CatalogoNonRisponde`, un `ConnectionError` definito nel
+file del giorno. Si riprova solo quello: gli altri errori, come un codice regalo che non
+esiste, rifatti uguali non si aggiustano.
+
+L'errore del catalogo non va al modello. Gli altri errori degli strumenti continuano a
+tornargli come messaggio, come dal giorno 14; per `CatalogoNonRisponde` la funzione di
+`ToolErrorMiddleware` restituisce `None`, e l'errore risale fino al nodo. Il modello,
+vedendo il catalogo muto, potrebbe arrendersi e scrivere `non_si_puo`: un catalogo che
+tace non è un regalo che manca.
+
+Prova vera del 17 dicembre 2026, con la bozza vuota:
+
+```text
+Giro giro-1, nuovo: L001 L002
+  L001: valida
+  L001: evadi, tentativo 1
+     -> leggi_letterina(L001)
+     -> cerca_nel_catalogo(trenino)
+        il catalogo non risponde (simulato, ricerca 1)
+  L001: tentativo 1 fallito, spesi 2924 token in ingresso e 114 in uscita
+  L001: evadi, tentativo 2
+     -> leggi_letterina(L001)
+     -> cerca_nel_catalogo(trenino)
+        il catalogo non risponde (simulato, ricerca 2)
+  L001: tentativo 2 fallito, spesi 2924 token in ingresso e 114 in uscita
+  L001: evadi, tentativo 3
+     -> leggi_letterina(L001)
+     -> cerca_nel_catalogo(trenino)
+     -> cerca_nel_catalogo(treno)
+     -> scrivi_lista(L001, Giulia, regalo, G01, Chiede un trenino; scel)
+  L001: evadi -> Treno a vapore in legno
+  L002: valida
+  L002: evadi, tentativo 1
+     -> leggi_letterina(L002)
+     -> cerca_nel_catalogo(telescopio)
+     -> scrivi_lista(L002, Marco, regalo, G02, Marco, 9 anni: chiede un)
+  L002: evadi -> Telescopio per bambini
+Esiti del giro: {'L001': 'Treno a vapore in legno', 'L002': 'Telescopio per bambini'}
+Ricerche nel catalogo: 5, di cui fallite: 2
+Bozza: 2 righe, 2 regali (L001 G01, L002 G02), totale 73.90 euro su 100.00
+Token di questa esecuzione: 22040 in ingresso, 1283 in uscita.
+```
+
+Ogni tentativo riparte dall'inizio del nodo, quindi l'agente rilegge la letterina e
+richiama il modello: i due tentativi falliti hanno speso 5.848 token in ingresso sui
+22.040 del giro. Il numero del tentativo lo dà LangGraph, in
+`runtime.execution_info.node_attempt`.
+
+### Perché riprovare qui è sicuro
+
+LangGraph scarta le scritture nello stato del grafo fatte da un tentativo fallito, ma non
+può annullare quello che il nodo ha fatto fuori dal grafo, come scrivere un file. La
+documentazione lo dice chiaro: gli effetti esterni li deve rendere idempotenti il nostro
+codice. Per Santa-bot è già così dal giorno 13: `scrivi_lista` tiene una riga per
+letterina, e riscriverla la sostituisce. Anche l'hook del budget conta lo speso senza la
+letterina che si sta scrivendo. Un nodo rifatto dopo la scrittura riscrive la stessa riga,
+senza aggiungere niente al totale.
+
+`giorno-22/doppione.py` lo prova senza modello (zero token): un nodo scrive il treno di
+Giulia e al primo tentativo si ferma, perché il catalogo non risponde dopo la scrittura.
+La retry policy lo rilancia. Con le due scritture:
+
+```text
+Scrittura per id (scrivi_lista):
+  tentativo 1: scritto L001 -> G01
+  tentativo 1: il catalogo non risponde, DOPO la scrittura (simulato)
+  tentativo 2: scritto L001 -> G01
+  bozza: 1 riga per L001, totale 24.90 euro
+
+Scrittura in coda (aggiunge una riga):
+  tentativo 1: scritto L001 -> G01
+  tentativo 1: il catalogo non risponde, DOPO la scrittura (simulato)
+  tentativo 2: scritto L001 -> G01
+  lista: 2 righe per L001, totale 49.80 euro
+```
+
+### Se il catalogo non torna
+
+Con `--catalogo-instabile=3` su Tommaso (L004) falliscono tutti e tre i tentativi: il giro
+si ferma, gli esiti restano vuoti e in bozza non si scrive niente per L004, nemmeno un
+`non_si_puo` (9.637 token in ingresso, 676 in uscita). Rilanciando lo stesso giro senza
+opzione, come il giorno 18, il grafo riparte da `evadi`, e l'agente riparte a metà: non
+rilegge la letterina e non ricarica la skill, cerca il pallone, scrive la riga e il
+biglietto (7.100 token in ingresso, 574 in uscita; il giorno 16 la stessa letterina, da
+capo, ne aveva spesi 10.032).
+
+Il motivo: l'agente di `create_agent` è un grafo anche lui e usa il checkpointer del giro,
+con un salvataggio a parte per ogni tentativo. Dentro la stessa esecuzione ogni nuovo
+tentativo ha il suo e parte pulito; dopo il riavvio il contatore dei tentativi riparte da
+1, e l'agente ritrova il salvataggio del primo tentativo, con letterina e skill già
+lette. Anche questo è sicuro solo perché le scritture sono idempotenti.
+
+Note tecniche:
+
+- La retry policy predefinita di LangGraph riprova i `ConnectionError` ma non i
+  `TimeoutError` (che per Python è un `OSError`). Per questo il guasto simulato è un
+  `ConnectionError`, e `retry_on` dice esplicitamente quale errore riprovare.
+- Riprovare il nodo intero rifà tutto l'agente. Si può riprovare anche più in piccolo, il
+  solo strumento, con `ToolRetryMiddleware` di LangChain; qui il punto è il nodo del
+  grafo.
 
 ## Quanto costa
 
